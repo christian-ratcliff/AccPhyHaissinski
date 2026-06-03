@@ -1,70 +1,21 @@
 """
-quantum_excitation.jl - Quantum excitation effects
-
-This file implements the quantum excitation effects that cause stochastic
-energy fluctuations in the beam due to the quantum nature of synchrotron radiation.
+    Quantum excitation (stochastic energy kicks).
 """
 
-using Random
-using LoopVectorization
-using StochasticAD
-
 """
-    quantum_excitation!(
-        E0, 
-        radius, 
-        σ_E0::T, 
-        buffers::SimulationBuffers{T},
-        particles::StructArray{Particle{T}}
-    ) where T<:Float64 -> Nothing
+    apply_quantum_excitation!(ΔE, buffers, E0_curr, radius, σ_E0, turn, n_particles)
 
-Apply quantum excitation to all particles.
-Memory-efficient implementation for StochasticTriple.
+Apply quantum excitation kicks using pre-generated random numbers from the buffer.
 """
-function quantum_excitation!(
-    E0, 
-    radius, 
-    σ_E0::T, 
-    buffers::SimulationBuffers{T},
-    particles::StructArray{Particle{T}}
-) where T<:Float64
-    
-    # Check type once, outside the loop
-    # is_stochastic = (typeof(E0) <: StochasticTriple) || (typeof(radius) <: StochasticTriple)
-    
-    # Generate random values (reusing existing buffer)
-    randn!(MersenneTwister(Int(round(rand()*100))), buffers.random_buffer)
-    
-    # if is_stochastic
-    #     # Calculate excitation parameter - single propagate call
-    #     excitation_fn = (e0, r) -> begin
-    #         ∂U_∂E = 4 * 8.85e-5 * (e0/1e9)^3 / r
-    #         return sqrt(1-(1-∂U_∂E)^2) * σ_E0
-    #     end
-        
-    #     excitation = StochasticAD.propagate(excitation_fn, E0, radius)
-        
-    #     # Apply to all particles 
-    #     particles.coordinates.ΔE .+= excitation .* rand(buffers.random_buffer)
-    # else
-    #     # Standard implementation
-    #     ∂U_∂E = 4 * 8.85e-5 * (E0/1e9)^3 / radius
-    #     excitation = sqrt(1-(1-∂U_∂E)^2) * σ_E0
-        
-    #     # Apply kicks
-    #     particles.coordinates.ΔE .+= excitation .* buffers.random_buffer
-    # end
+function apply_quantum_excitation!(ΔE::Vector{T}, buffers::EnzymeBuffers{T},
+                                   E0_curr::T, radius::T, σ_E0::T,
+                                   turn::Int, n_particles::Int) where T<:AbstractFloat
+    ∂U_∂E = compute_dU_dE(E0_curr, radius)
+    excitation = sqrt(max(T(0), T(1) - (T(1) - ∂U_∂E)^2)) * σ_E0
 
-    ∂U_∂E = 4 * 8.85e-5 * (E0/1e9)^3 / radius
-    excitation = sqrt(1-(1-∂U_∂E)^2) * σ_E0
-    
-    # Apply kicks with loop
-    # @turbo for i in 1:length(particles)
-    #     particles.coordinates.ΔE[i] += excitation * buffers.random_buffer[i]
-    # end
-
-    for i in 1:length(particles)
-        particles.coordinates.ΔE[i] += excitation * buffers.random_buffer[i]
+    offset = (turn - 1) * n_particles
+    @inbounds for i in eachindex(ΔE)
+        ΔE[i] += excitation * buffers.random_buffer[offset + i]
     end
     return nothing
 end

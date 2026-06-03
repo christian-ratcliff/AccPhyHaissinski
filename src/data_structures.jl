@@ -1,159 +1,266 @@
+# """
+#     Data structures for simulation configuration, buffers, and history tracking.
+# """
+
+# # =============================================================================
+# # Enzyme-compatible pre-allocated buffers (zero-allocation hot loop)
+# # =============================================================================
+
+# struct EnzymeBuffers{T<:AbstractFloat}
+#     random_buffer::Vector{T}
+#     bin_centers::Vector{T}
+#     bin_counts::Vector{T}
+#     wake_values::Vector{T}
+#     convol_result::Vector{T}
+#     # Pre-allocated FFT buffers (eliminates all allocations in hot loop)
+#     f_padded::Vector{Complex{T}}
+#     g_padded::Vector{Complex{T}}
+#     fft_result::Vector{Complex{T}}
+#     bitrev_workspace::Vector{Int}
+#     n_particles::Int
+# end
+
+# function create_enzyme_buffers(n_particles::Int, n_turns::Int, nbins::Int, ::Type{T}=Float64) where T
+#     pad_n = 2 * nbins
+#     EnzymeBuffers{T}(
+#         Vector{T}(undef, n_particles * n_turns),
+#         Vector{T}(undef, nbins),
+#         Vector{T}(undef, nbins),
+#         Vector{T}(undef, nbins),
+#         Vector{T}(undef, nbins),
+#         Vector{Complex{T}}(undef, pad_n),     # f_padded
+#         Vector{Complex{T}}(undef, pad_n),     # g_padded
+#         Vector{Complex{T}}(undef, pad_n),     # fft_result
+#         Vector{Int}(undef, pad_n),            # bitrev_workspace
+#         n_particles
+#     )
+# end
+
+# # =============================================================================
+# # Shadow buffers for Enzyme forward-mode AD
+# # =============================================================================
+
+# """
+#     zero_shadow!(buf::EnzymeBuffers{Float64})
+
+# Zero all fields of an EnzymeBuffers struct. Call before each Enzyme.autodiff
+# invocation to reset accumulated tangent values in the shadow.
+# """
+# function zero_shadow!(buf::EnzymeBuffers{Float64})
+#     fill!(buf.random_buffer, 0.0)
+#     fill!(buf.bin_centers, 0.0)
+#     fill!(buf.bin_counts, 0.0)
+#     fill!(buf.wake_values, 0.0)
+#     fill!(buf.convol_result, 0.0)
+#     fill!(buf.f_padded, complex(0.0, 0.0))
+#     fill!(buf.g_padded, complex(0.0, 0.0))
+#     fill!(buf.fft_result, complex(0.0, 0.0))
+#     fill!(buf.bitrev_workspace, 0)
+# end
+
+# """
+#     create_shadow_buffers(n_particles, n_turns, nbins)
+
+# Create zero-initialized shadow buffers for Enzyme forward-mode AD.
+# Use as the second argument in `Enzyme.Duplicated(buffers, shadow)`.
+
+# Can be pre-allocated once and reused across multiple AD calls — just call
+# `zero_shadow!(shadow)` before each call (done automatically by the
+# `compute_enzyme_derivative` and `compute_distribution_derivative` functions).
+# """
+# function create_shadow_buffers(n_particles::Int, n_turns::Int, nbins::Int)
+#     buf = create_enzyme_buffers(n_particles, n_turns, nbins)
+#     zero_shadow!(buf)
+#     return buf
+# end
+
+# # =============================================================================
+# # Simulation configuration (immutable)
+# # =============================================================================
+
+# struct SimulationConfig
+#     E0_base::Float64
+#     mass::Float64
+#     voltage_base::Float64
+#     harmonic::Int
+#     radius_base::Float64
+#     pipe_radius::Float64
+#     α_c_base::Float64
+#     ϕs_base::Float64
+#     freq_rf_base::Float64
+#     n_turns::Int
+#     use_wakefield::Bool
+#     update_η::Bool
+#     update_E0::Bool
+#     SR_damping::Bool
+#     use_excitation::Bool
+#     σ_E0::Float64
+#     n_particles::Int
+#     nbins::Int
+#     Rs::Float64
+#     Qr::Float64
+#     freq_res::Float64
+# end
+
+# # =============================================================================
+# # Simulation history (mutable, for instrumented runs)
+# # =============================================================================
+
+# mutable struct SimHistory
+#     turn_idx::Vector{Int}
+#     sigma_z::Vector{Float64}
+#     sigma_E::Vector{Float64}
+#     E0_history::Vector{Float64}
+#     last_bin_centers::Vector{Float64}
+#     last_wake_func::Vector{Float64}
+#     last_wake_potential::Vector{Float64}
+# end
+
+# function create_history(n_turns::Int, nbins::Int)
+#     SimHistory(collect(1:n_turns), zeros(n_turns), zeros(n_turns), zeros(n_turns),
+#                zeros(nbins), zeros(nbins), zeros(nbins))
+# end
+
 """
-data_structures.jl - Core data structures for beam simulations
-
-This file defines the fundamental data structures used in the simulation:
-- Coordinate: Longitudinal phase space coordinates
-- Particle: Particle representation
-- BeamTurn: Container for particle states across turns
-- SimulationParameters: Complete simulation parameters
-- SimulationBuffers: Pre-allocated buffers for efficient computation
+    Data structures for simulation configuration, buffers, and history tracking.
 """
 
-using StructArrays
-using StaticArrays
+# =============================================================================
+# Enzyme-compatible pre-allocated buffers (zero-allocation hot loop)
+# =============================================================================
+
+struct EnzymeBuffers{T<:AbstractFloat}
+    random_buffer::Vector{T}
+    bin_centers::Vector{T}
+    bin_counts::Vector{T}
+    wake_values::Vector{T}
+    convol_result::Vector{T}
+    # Pre-allocated FFT buffers (eliminates all allocations in hot loop)
+    f_padded::Vector{Complex{T}}
+    g_padded::Vector{Complex{T}}
+    fft_result::Vector{Complex{T}}
+    bitrev_workspace::Vector{Int}
+    n_particles::Int
+end
+
+function create_enzyme_buffers(n_particles::Int, n_turns::Int, nbins::Int, ::Type{T}=Float64) where T
+    pad_n = 2 * nbins
+    EnzymeBuffers{T}(
+        Vector{T}(undef, n_particles * n_turns),
+        Vector{T}(undef, nbins),
+        Vector{T}(undef, nbins),
+        Vector{T}(undef, nbins),
+        Vector{T}(undef, nbins),
+        Vector{Complex{T}}(undef, pad_n),     # f_padded
+        Vector{Complex{T}}(undef, pad_n),     # g_padded
+        Vector{Complex{T}}(undef, pad_n),     # fft_result
+        Vector{Int}(undef, pad_n),            # bitrev_workspace
+        n_particles
+    )
+end
+
+# =============================================================================
+# Shadow buffers for Enzyme forward-mode AD
+# =============================================================================
 
 """
-    Coordinate{T} <: FieldVector{2, T}
+    zero_shadow!(buf::EnzymeBuffers{Float64})
 
-Coordinate in longitudinal phase space.
-
-# Fields
-- `z::T`: Longitudinal position relative to reference particle
-- `ΔE::T`: Energy deviation from reference energy
+Zero all fields of an EnzymeBuffers struct. Call before each Enzyme.autodiff
+invocation to reset accumulated tangent values in the shadow.
 """
-struct Coordinate{T} <: FieldVector{2, T}
-    z::T
-    ΔE::T
+function zero_shadow!(buf::EnzymeBuffers{Float64})
+    fill!(buf.random_buffer, 0.0)
+    fill!(buf.bin_centers, 0.0)
+    fill!(buf.bin_counts, 0.0)
+    fill!(buf.wake_values, 0.0)
+    fill!(buf.convol_result, 0.0)
+    fill!(buf.f_padded, complex(0.0, 0.0))
+    fill!(buf.g_padded, complex(0.0, 0.0))
+    fill!(buf.fft_result, complex(0.0, 0.0))
+    fill!(buf.bitrev_workspace, 0)
 end
 
 """
-    Particle{T} <: FieldVector{1, Coordinate}
+    create_shadow_buffers(n_particles, n_turns, nbins)
 
-Simple particle representation with coordinates in phase space.
+Create zero-initialized shadow buffers for Enzyme forward-mode AD.
+Use as the second argument in `Enzyme.Duplicated(buffers, shadow)`.
 
-# Fields
-- `coordinates::Coordinate{T}`: Current position in phase space
+Can be pre-allocated once and reused across multiple AD calls — just call
+`zero_shadow!(shadow)` before each call (done automatically by the
+`compute_enzyme_derivative` and `compute_distribution_derivative` functions).
 """
-struct Particle{T} <: FieldVector{1, Coordinate}
-    coordinates::Coordinate{T}
-    # uncertainty::Coordinate{T}
+function create_shadow_buffers(n_particles::Int, n_turns::Int, nbins::Int)
+    buf = create_enzyme_buffers(n_particles, n_turns, nbins)
+    zero_shadow!(buf)
+    return buf
 end
 
-"""
-    BeamTurn{T}
+# =============================================================================
+# Simulation configuration (immutable)
+# =============================================================================
 
-Container for particle states across multiple turns.
-
-# Fields
-- `states::Vector{StructArray{Particle{T}}}`: Array of particle states for each turn
-"""
-struct BeamTurn{T<:Float64}
-    states::Vector{StructArray{Particle{T}}}
-end
-
-"""
-    SimulationParameters{TE,TM,TV,TR,TPR,TA,TPS,TF}
-
-Type-stable container for all simulation parameters with multiple type parameters
-to allow individual parameters to be StochasticTriple when needed.
-
-# Type Parameters
-- `TE`: Type of E0 (energy)
-- `TM`: Type of mass
-- `TV`: Type of voltage
-- `TR`: Type of radius
-- `TPR`: Type of pipe_radius
-- `TA`: Type of α_c (momentum compaction)
-- `TPS`: Type of ϕs (synchronous phase)
-- `TF`: Type of freq_rf (RF frequency)
-
-# Fields
-- `E0::TE`: Reference energy [eV]
-- `mass::TM`: Particle mass [eV/c²]
-- `voltage::TV`: RF voltage [V]
-- `harmonic::Int`: RF harmonic number
-- `radius::TR`: Accelerator radius [m]
-- `pipe_radius::TPR`: Beam pipe radius [m]
-- `α_c::TA`: Momentum compaction factor
-- `ϕs::TPS`: Synchronous phase [rad]
-- `freq_rf::TF`: RF frequency [Hz]
-- `n_turns::Int`: Number of turns to simulate
-- `use_wakefield::Bool`: Enable wakefield effects
-- `update_η::Bool`: Update slip factor
-- `update_E0::Bool`: Update reference energy
-- `SR_damping::Bool`: Enable synchrotron radiation damping
-- `use_excitation::Bool`: Enable quantum excitation
-"""
-struct SimulationParameters{TE,TM,TV,TR,TPR,TA,TPS,TF}
-    E0::TE
-    mass::TM
-    voltage::TV
+struct SimulationConfig
+    E0_base::Float64
+    mass::Float64
+    voltage_base::Float64
     harmonic::Int
-    radius::TR
-    pipe_radius::TPR
-    α_c::TA
-    ϕs::TPS
-    freq_rf::TF
+    radius_base::Float64
+    pipe_radius::Float64
+    α_c_base::Float64
+    ϕs_base::Float64
+    freq_rf_base::Float64
     n_turns::Int
     use_wakefield::Bool
     update_η::Bool
     update_E0::Bool
     SR_damping::Bool
     use_excitation::Bool
-end
-
-# Convenience constructor for all Float64 parameters
-function SimulationParameters(E0::Float64, mass::Float64, voltage::Float64, 
-                             harmonic::Int, radius::Float64, pipe_radius::Float64, 
-                             α_c::Float64, ϕs::Float64, freq_rf::Float64, 
-                             n_turns::Int, use_wakefield::Bool, update_η::Bool, 
-                             update_E0::Bool, SR_damping::Bool, use_excitation::Bool)
-    return SimulationParameters{Float64,Float64,Float64,Float64,Float64,Float64,Float64,Float64}(
-        E0, mass, voltage, harmonic, radius, pipe_radius, 
-        α_c, ϕs, freq_rf, n_turns, use_wakefield, 
-        update_η, update_E0, SR_damping, use_excitation
-    )
+    σ_E0::Float64
+    n_particles::Int
+    nbins::Int
+    Rs::Float64
+    Qr::Float64
+    freq_res::Float64
+    n_bunch::Float64          # Number of real bunch particles (was hardcoded 1.72e11)
 end
 
 """
-    SimulationBuffers{T<:Float64}
+    SimulationConfig(E0, mass, voltage, harmonic, radius, pipe_radius, α_c, ϕs,
+                     freq_rf, n_turns, use_wf, update_η, update_E0, SR, excite,
+                     σ_E0, n_particles, nbins, Rs, Qr, freq_res)
 
-Pre-allocated buffers for efficient computation during simulation.
-
-# Fields
-- `WF::Vector{T}`: Buffer for wakefield calculations
-- `potential::Vector{T}`: Buffer for potential energy calculations
-- `Δγ::Vector{T}`: Buffer for gamma factor deviations
-- `η::Vector{T}`: Buffer for slip factor calculations
-- `coeff::Vector{T}`: Buffer for temporary coefficients
-- `temp_z::Vector{T}`: General temporary storage for z coordinates
-- `temp_ΔE::Vector{T}`: General temporary storage for energy deviations
-- `temp_ϕ::Vector{T}`: General temporary storage for phases
-- `WF_temp::Vector{T}`: Temporary wakefield values
-- `λ::Vector{T}`: Line charge density values
-- `convol::Vector{Complex{T}}`: Convolution results
-- `ϕ::Vector{T}`: Phase values
-- `random_buffer::Vector{T}`: Buffer for random numbers
+Backward-compatible constructor: defaults n_bunch to 1.72e11 when not provided.
 """
-struct SimulationBuffers{T<:Float64}
-    WF::Vector{T}
-    potential::Vector{T}
-    Δγ::Vector{T}
-    η::Vector{T}
-    coeff::Vector{T}
-    temp_z::Vector{T}
-    temp_ΔE::Vector{T}
-    temp_ϕ::Vector{T}
-    WF_temp::Vector{T}
-    λ::Vector{T}
-    convol::Vector{Complex{T}}
-    ϕ::Vector{T}
-    random_buffer::Vector{T}
-    # New buffers for optimized calculations
-    normalized_λ::Vector{T}      # For wakefield calculations
-    fft_buffer1::Vector{Complex{T}} # For in-place FFT operations
-    fft_buffer2::Vector{Complex{T}} # For in-place FFT operations
-    real_buffer::Vector{T}       # For storing real parts
-    bin_counts::Vector{Int}      # For histogram calculations
-    thread_local_buffers::Vector{Dict{Symbol, Any}}
+function SimulationConfig(E0_base, mass, voltage_base, harmonic,
+                          radius_base, pipe_radius, α_c_base, ϕs_base,
+                          freq_rf_base, n_turns, use_wakefield, update_η,
+                          update_E0, SR_damping, use_excitation, σ_E0,
+                          n_particles, nbins, Rs, Qr, freq_res)
+    SimulationConfig(E0_base, mass, voltage_base, harmonic,
+                     radius_base, pipe_radius, α_c_base, ϕs_base,
+                     freq_rf_base, n_turns, use_wakefield, update_η,
+                     update_E0, SR_damping, use_excitation, σ_E0,
+                     n_particles, nbins, Rs, Qr, freq_res,
+                     1.72e11)   # default n_bunch for backward compat
+end
+
+# =============================================================================
+# Simulation history (mutable, for instrumented runs)
+# =============================================================================
+
+mutable struct SimHistory
+    turn_idx::Vector{Int}
+    sigma_z::Vector{Float64}
+    sigma_E::Vector{Float64}
+    E0_history::Vector{Float64}
+    last_bin_centers::Vector{Float64}
+    last_wake_func::Vector{Float64}
+    last_wake_potential::Vector{Float64}
+end
+
+function create_history(n_turns::Int, nbins::Int)
+    SimHistory(collect(1:n_turns), zeros(n_turns), zeros(n_turns), zeros(n_turns),
+               zeros(nbins), zeros(nbins), zeros(nbins))
 end
